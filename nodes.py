@@ -23,11 +23,15 @@ import folder_paths
 import torch
 
 from . import anima_fa2, anima_stream, moss_fa2, moss_stream
+from .kernels import fa2_loaded
 from .block_compile import compile_blocks, compile_moss_layers, cpp_compiler_available
 
 logger = logging.getLogger(__name__)
 
 WEIGHT_DTYPES = ("default", "fp8_e4m3fn", "fp8_e4m3fn_fast", "fp8_e5m2")
+# default: the attention ComfyUI was launched with. optimized: the sm_120 FlashAttention build
+# (github.com/sorryhyun/flash-attention-fp16), falling back to default where it is missing.
+ATTENTIONS = ("default", "optimized")
 
 
 def model_kind(dit):
@@ -38,12 +42,13 @@ def model_kind(dit):
     return None
 
 
-def optimize(model, compile=True, fa2_fp16=True):
+def optimize(model, compile=True, attention="optimized"):
     """A clone of ``model`` with the fp32 stream and the chosen patches; ``model`` itself is
     not changed."""
     dit = model.get_model_object("diffusion_model")
     kind = model_kind(dit)
     stream = False
+    fa2 = False
     compile = compile and cpp_compiler_available()
 
     if kind == "anima":
@@ -53,8 +58,8 @@ def optimize(model, compile=True, fa2_fp16=True):
         stream = anima_stream.stream_fp32_(m)
         if not stream:
             anima_stream.int8_kernel_fp32_(m)
-        if fa2_fp16:
-            anima_fa2.fa2_fp16_(m)
+        if attention == "optimized":
+            fa2 = anima_fa2.fa2_fp16_(m)
         if compile:
             m = compile_blocks(m)
     elif kind == "moss":
@@ -69,22 +74,22 @@ def optimize(model, compile=True, fa2_fp16=True):
                     "this node's loader, MOSS-Image Loader or Load Diffusion Model for it."
                 )
             m = model.clone()
-        if fa2_fp16:
-            moss_fa2.fa2_fp16_(m)
+        if attention == "optimized":
+            fa2 = moss_fa2.fa2_fp16_(m)
         if compile:
             m = compile_moss_layers(m)
     else:
         logger.info(
-            "Optimized Sorry: %s is neither Anima nor MOSS-Image; the stream and fa2_fp16 "
-            "leave it as it is.",
+            "Optimized Sorry: %s is neither Anima nor MOSS-Image; the stream and the optimized "
+            "attention leave it as it is.",
             type(dit).__name__,
         )
         m = compile_blocks(model) if compile else model
     logger.info(
-        "Optimized Sorry: %s, fp32 stream %s, fa2_fp16 %s, compile %s.",
+        "Optimized Sorry: %s, fp32 stream %s, optimized attention %s, compile %s.",
         kind or type(dit).__name__,
         stream,
-        fa2_fp16 and kind is not None,
+        fa2,
         compile,
     )
     return m
@@ -97,11 +102,14 @@ def _options(compile_default=True):
             "tooltip": "torch.compile each DiT block (inductor). The first sample compiles "
             "(slow), later ones run faster. Without a C++ compiler the blocks stay eager.",
         }),
-        "fa2_fp16": ("BOOLEAN", {
-            "default": True,
-            "tooltip": "RTX 50-series FlashAttention build (sm_120): the blocks' attention "
-            "on its fp16-input path with anima_lora's per-block QKᵀ accumulation. Without "
-            "that build it does nothing.",
+        # optimized by default where the build is installed; INPUT_TYPES is read anew on
+        # every page load, so a restart after installing it is enough.
+        "attention": (ATTENTIONS, {
+            "default": "optimized" if fa2_loaded() else "default",
+            "tooltip": "optimized: the blocks' attention on the RTX 50-series FlashAttention "
+            "build (sm_120, github.com/sorryhyun/flash-attention-fp16) with fp16 accumulation "
+            "and anima_lora's per-block QKᵀ table. Picking it without the build opens its "
+            "install guide; the node then runs ComfyUI's attention. default: ComfyUI's attention.",
         }),
     }
 
@@ -122,8 +130,8 @@ class DiTModelSorry:
         "loader and LoRA nodes, before the sampler. No weight is reloaded."
     )
 
-    def patch(self, model, compile=True, fa2_fp16=True):
-        return (optimize(model, compile, fa2_fp16),)
+    def patch(self, model, compile=True, attention="optimized"):
+        return (optimize(model, compile, attention),)
 
 
 def fuse_int8_qkv(state):
@@ -188,10 +196,10 @@ class DiTModelSorryLoader:
         "and the Optimized Sorry node instead."
     )
 
-    def load(self, unet_name, weight_dtype="default", compile=True, fa2_fp16=True):
+    def load(self, unet_name, weight_dtype="default", compile=True, attention="optimized"):
         path = folder_paths.get_full_path_or_raise("diffusion_models", unet_name)
         model = load_file_dit(path, dit_options(weight_dtype))
-        return (optimize(model, compile, fa2_fp16),)
+        return (optimize(model, compile, attention),)
 
 
 NODE_CLASS_MAPPINGS = {

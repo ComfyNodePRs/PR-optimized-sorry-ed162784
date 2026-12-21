@@ -4,9 +4,13 @@ One place for the speed and precision settings of Anima and MOSS-Image in ComfyU
 
 - **compile**: `torch.compile` per DiT block (inductor). The first sample compiles, later ones
   run faster. Without a C++ compiler (MSVC `cl.exe` on Windows) the blocks stay eager.
-- **fa2_fp16**: the blocks' attention on the RTX 50-series FlashAttention build (sm_120,
-  `flash_attn_f16in_func`) with anima_lora's per-block QKᵀ accumulation. Without that build
-  it does nothing.
+- **attention**: `optimized` runs the blocks' attention on the RTX 50-series FlashAttention
+  build ([flash-attention-fp16](https://github.com/sorryhyun/flash-attention-fp16), sm_120,
+  `flash_attn_f16in_func`) with fp16 accumulation and anima_lora's per-block QKᵀ table;
+  `default` runs the attention ComfyUI was launched with. The knob starts on `optimized` where
+  the build is installed and on `default` elsewhere. Picking `optimized` without it opens a
+  guide with the wheel for this setup and the command that installs it into ComfyUI's Python
+  (Linux x86_64 and Windows x64; torch 2.12+ on CUDA 13); nothing is installed for you.
 
 The fp32 residual stream is always on: the stream, modulation, norms, embedders and head run
 in fp32 around the block GEMMs (bf16, INT8 or fp8). A seed renders differently from a bf16
