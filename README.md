@@ -23,7 +23,7 @@ only.
 
 | Node | In | Out | Use |
 |---|---|---|---|
-| Load Diffusion Model (Optimized Sorry) | a file in `models/diffusion_models/`, weight dtype | MODEL | in place of Load Diffusion Model |
+| Load Diffusion Model (Optimized Sorry) | a file in `models/diffusion_models/` (its weights load in the dtype the file holds: bf16, fp8 or INT8) | MODEL | in place of Load Diffusion Model |
 | Optimized Sorry | MODEL | MODEL | after any loader and the LoRA / adapter nodes, before the sampler |
 
 Both apply them in one order: stream, FA2, then compile.

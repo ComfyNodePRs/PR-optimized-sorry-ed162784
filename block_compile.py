@@ -133,9 +133,34 @@ def _moss_clone_for_compile(model):
         return model.clone()
 
 
+UNFUSED_KEY = "optimized_sorry_unfused_input_act"
+
+
+def _unfused_input_act(executor, *args, **kwargs):
+    """Runs the DiT with ``comfy_force_forward`` on its linears, so ``comfy.ops.linear_input_act``
+    (MOSS-Image's ``ffn_down``) applies its activation eagerly and calls the linear instead of
+    comfy_kitchen's fused INT8 ``linear_input_act``. That one calls the backend through dlpack,
+    outside a torch custom op, and fails dynamo's fake-tensor pass; the plain INT8 linear is
+    ``torch.ops.comfy_kitchen.int8_linear``. The flags are put back after the call, so an
+    uncompiled patcher sharing these modules keeps the fused path."""
+    dit = executor.class_obj
+    saved = [(mod, mod.__dict__.get("comfy_force_forward")) for mod in dit.modules() if hasattr(mod, "comfy_force_forward")]
+    for mod, _ in saved:
+        mod.comfy_force_forward = True
+    try:
+        return executor(*args, **kwargs)
+    finally:
+        for mod, value in saved:
+            if value is None:
+                del mod.comfy_force_forward
+            else:
+                mod.comfy_force_forward = value
+
+
 def compile_moss_layers(model):
     """A clone of a MOSS-Image ``model`` with each of ``diffusion_model.layers`` compiled,
     dynamic shapes on (as anima_lora's ``library/moss/loader.py::compile_blocks``)."""
+    import comfy.patcher_extension
     from comfy_api.torch_helpers import set_torch_compile_wrapper
 
     m = _moss_clone_for_compile(model)
@@ -147,5 +172,6 @@ def compile_moss_layers(model):
         backend="inductor",
         dynamic=True,
     )
+    m.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, UNFUSED_KEY, _unfused_input_act)
     logger.info("Optimized Sorry: per-block compile of diffusion_model.layers (%d blocks, dynamic)", num_layers)
     return m

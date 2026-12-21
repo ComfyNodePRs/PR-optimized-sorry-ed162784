@@ -28,7 +28,6 @@ from .block_compile import compile_blocks, compile_moss_layers, cpp_compiler_ava
 
 logger = logging.getLogger(__name__)
 
-WEIGHT_DTYPES = ("default", "fp8_e4m3fn", "fp8_e4m3fn_fast", "fp8_e5m2")
 # default: the attention ComfyUI was launched with. optimized: the sm_120 FlashAttention build
 # (github.com/sorryhyun/flash-attention-fp16), falling back to default where it is missing.
 ATTENTIONS = ("default", "optimized")
@@ -148,18 +147,6 @@ def fuse_int8_qkv(state):
     return state
 
 
-def dit_options(weight_dtype):
-    """``model_options`` for ``weight_dtype``, as ``Load Diffusion Model``."""
-    options = {}
-    if weight_dtype in ("fp8_e4m3fn", "fp8_e4m3fn_fast"):
-        options["dtype"] = torch.float8_e4m3fn
-    elif weight_dtype == "fp8_e5m2":
-        options["dtype"] = torch.float8_e5m2
-    if weight_dtype == "fp8_e4m3fn_fast":
-        options["fp8_optimizations"] = True
-    return options
-
-
 def load_file_dit(path, options, disable_dynamic=False):
     """A diffusion-model file, as ``Load Diffusion Model`` after :func:`fuse_int8_qkv`. It is
     the patcher's ``cached_patcher_init``, which compile's non-dynamic clone reloads through."""
@@ -181,7 +168,6 @@ class DiTModelSorryLoader:
         return {
             "required": {
                 "unet_name": (folder_paths.get_filename_list("diffusion_models"),),
-                "weight_dtype": (WEIGHT_DTYPES, {"advanced": True}),
                 **_options(),
             }
         }
@@ -196,9 +182,9 @@ class DiTModelSorryLoader:
         "and the Optimized Sorry node instead."
     )
 
-    def load(self, unet_name, weight_dtype="default", compile=True, attention="optimized"):
+    def load(self, unet_name, compile=True, attention="optimized"):
         path = folder_paths.get_full_path_or_raise("diffusion_models", unet_name)
-        model = load_file_dit(path, dit_options(weight_dtype))
+        model = load_file_dit(path, {})
         return (optimize(model, compile, attention),)
 
 
