@@ -4,12 +4,13 @@ One place for the speed and precision settings of Anima and MOSS-Image in ComfyU
 
 - **compile**: `torch.compile` per DiT block (inductor). The first sample compiles, later ones
   run faster. Without a C++ compiler (MSVC `cl.exe` on Windows) the blocks stay eager.
-- **stream**: the DiT's residual stream precision. `fp32` runs the stream, modulation, norms,
-  embedders and head in fp32 around the block GEMMs (bf16, INT8 or fp8); a seed renders
-  differently from `bf16`. `auto` is fp32 on Anima and bf16 on MOSS-Image.
 - **fa2_fp16**: the blocks' attention on the RTX 50-series FlashAttention build (sm_120,
   `flash_attn_f16in_func`) with anima_lora's per-block QKᵀ accumulation. Without that build
   it does nothing.
+
+The fp32 residual stream is always on: the stream, modulation, norms, embedders and head run
+in fp32 around the block GEMMs (bf16, INT8 or fp8). A seed renders differently from a bf16
+stream. It needs ComfyUI's own MOSS-Image model; the moss-image node's DiT keeps its own.
 
 The model is detected from its DiT. Any other DiT with a block list gets the per-block compile
 only.
@@ -21,7 +22,7 @@ only.
 | Load Diffusion Model (Model Optimizer) | a file in `models/diffusion_models/`, weight dtype | MODEL | in place of Load Diffusion Model |
 | Model Optimizer | MODEL | MODEL | after any loader and the LoRA / adapter nodes, before the sampler |
 
-Both apply the three settings in one order: stream, FA2, then compile.
+Both apply them in one order: stream, FA2, then compile.
 
 On Anima, an INT8 file's block linears get an fp32 input to their int8 kernels
 (comfy-kitchen#289), as Anima INT8 Loader does.
