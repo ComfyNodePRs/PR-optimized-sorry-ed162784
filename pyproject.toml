@@ -1,0 +1,18 @@
+[project]
+name = "comfyui-model-optimizer"
+description = "Model Optimizer for Anima and MOSS-Image: per-block torch.compile, the fp32 residual stream and the RTX 50-series (sm_120) FlashAttention fp16 path in one node, as a MODEL patch or as a diffusion-model loader."
+version = "0.1.0"
+license = { file = "LICENSE" }
+# torch ships with any ComfyUI install; listed so a bare `pip install .` outside ComfyUI
+# still resolves.
+dependencies = [
+    "torch",
+]
+
+[project.urls]
+Repository = "https://github.com/sorryhyun/ComfyUI-Model-Optimizer"
+
+[tool.comfy]
+PublisherId = "sorryhyun"
+DisplayName = "Model Optimizer"
+Icon = ""
