@@ -1,4 +1,4 @@
-# Model Optimizer
+# Optimized Sorry
 
 One place for the speed and precision settings of Anima and MOSS-Image in ComfyUI:
 
@@ -19,8 +19,8 @@ only.
 
 | Node | In | Out | Use |
 |---|---|---|---|
-| Load Diffusion Model (Model Optimizer) | a file in `models/diffusion_models/`, weight dtype | MODEL | in place of Load Diffusion Model |
-| Model Optimizer | MODEL | MODEL | after any loader and the LoRA / adapter nodes, before the sampler |
+| Load Diffusion Model (Optimized Sorry) | a file in `models/diffusion_models/`, weight dtype | MODEL | in place of Load Diffusion Model |
+| Optimized Sorry | MODEL | MODEL | after any loader and the LoRA / adapter nodes, before the sampler |
 
 Both apply them in one order: stream, FA2, then compile.
 

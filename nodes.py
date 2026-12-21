@@ -1,4 +1,4 @@
-"""Model Optimizer: per-block compile, the fp32 residual stream and the sm_120 FA2 fp16 path
+"""Optimized Sorry: per-block compile, the fp32 residual stream and the sm_120 FA2 fp16 path
 in one place, for Anima and MOSS-Image, as a MODEL patch or as a diffusion-model loader.
 
 The model is told by its DiT: ``blocks`` / ``final_layer`` / ``t_embedding_norm`` is Anima,
@@ -64,7 +64,7 @@ def optimize(model, compile=True, fa2_fp16=True):
         else:
             if not moss_stream.is_core_moss(dit):
                 logger.warning(
-                    "Model Optimizer: the fp32 stream runs on ComfyUI's own MOSS-Image model, not "
+                    "Optimized Sorry: the fp32 stream runs on ComfyUI's own MOSS-Image model, not "
                     "the moss-image node's DiT, which keeps its own stream. Load the file with "
                     "this node's loader, MOSS-Image Loader or Load Diffusion Model for it."
                 )
@@ -75,13 +75,13 @@ def optimize(model, compile=True, fa2_fp16=True):
             m = compile_moss_layers(m)
     else:
         logger.info(
-            "Model Optimizer: %s is neither Anima nor MOSS-Image; the stream and fa2_fp16 "
+            "Optimized Sorry: %s is neither Anima nor MOSS-Image; the stream and fa2_fp16 "
             "leave it as it is.",
             type(dit).__name__,
         )
         m = compile_blocks(model) if compile else model
     logger.info(
-        "Model Optimizer: %s, fp32 stream %s, fa2_fp16 %s, compile %s.",
+        "Optimized Sorry: %s, fp32 stream %s, fa2_fp16 %s, compile %s.",
         kind or type(dit).__name__,
         stream,
         fa2_fp16 and kind is not None,
@@ -106,7 +106,7 @@ def _options(compile_default=True):
     }
 
 
-class DiTModelOptimizer:
+class DiTModelSorry:
     """The patches on a MODEL from any loader (LoRA and adapter loaders before it)."""
 
     @classmethod
@@ -160,12 +160,12 @@ def load_file_dit(path, options, disable_dynamic=False):
         fuse_int8_qkv(state), model_options=options, metadata=metadata, disable_dynamic=disable_dynamic
     )
     if model is None:
-        raise RuntimeError(f"Model Optimizer Loader: could not detect the model type of {path}")
+        raise RuntimeError(f"Optimized Sorry Loader: could not detect the model type of {path}")
     model.cached_patcher_init = (load_file_dit, (path, options))
     return model
 
 
-class DiTModelOptimizerLoader:
+class DiTModelSorryLoader:
     """``Load Diffusion Model`` with the patches on what it loads."""
 
     @classmethod
@@ -185,7 +185,7 @@ class DiTModelOptimizerLoader:
         "Loads a DiT from models/diffusion_models/ (Anima or MOSS-Image: bf16, fp8 or INT8) "
         "with per-block torch.compile, the fp32 residual stream and the sm_120 "
         "FlashAttention fp16 path. A merged CJK checkpoint goes through Anima Merged Loader "
-        "and the Model Optimizer node instead."
+        "and the Optimized Sorry node instead."
     )
 
     def load(self, unet_name, weight_dtype="default", compile=True, fa2_fp16=True):
@@ -195,10 +195,10 @@ class DiTModelOptimizerLoader:
 
 
 NODE_CLASS_MAPPINGS = {
-    "DiTModelOptimizer": DiTModelOptimizer,
-    "DiTModelOptimizerLoader": DiTModelOptimizerLoader,
+    "DiTModelSorry": DiTModelSorry,
+    "DiTModelSorryLoader": DiTModelSorryLoader,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "DiTModelOptimizer": "Model Optimizer",
-    "DiTModelOptimizerLoader": "Load Diffusion Model (Model Optimizer)",
+    "DiTModelSorry": "Optimized Sorry",
+    "DiTModelSorryLoader": "Load Diffusion Model (Optimized Sorry)",
 }

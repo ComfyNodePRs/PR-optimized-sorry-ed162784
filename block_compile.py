@@ -36,7 +36,7 @@ def cpp_compiler_available() -> bool:
         return True
     except Exception as exc:  # noqa: BLE001 - any failure means compile won't work
         logger.warning(
-            "Model Optimizer: no working C++ compiler for the inductor backend (%s); "
+            "Optimized Sorry: no working C++ compiler for the inductor backend (%s); "
             "the blocks run eager. Install MSVC Build Tools (cl.exe) on Windows to compile.",
             exc,
         )
@@ -60,7 +60,7 @@ def compile_blocks(model):
         m = model.clone(disable_dynamic=True)
     except TypeError:
         logger.warning(
-            "Model Optimizer: this ComfyUI build can't disable dynamic VRAM loading via "
+            "Optimized Sorry: this ComfyUI build can't disable dynamic VRAM loading via "
             "clone(); compile may fail under lazy weight loading."
         )
         m = model.clone()
@@ -71,11 +71,11 @@ def compile_blocks(model):
         blocks = getattr(dit, attr, None)
         if blocks is not None and len(blocks) > 0:
             keys = [f"diffusion_model.{attr}.{i}" for i in range(len(blocks))]
-            logger.info("Model Optimizer: per-block compile of diffusion_model.%s (%d blocks)", attr, len(blocks))
+            logger.info("Optimized Sorry: per-block compile of diffusion_model.%s (%d blocks)", attr, len(blocks))
             break
     if not keys:
         logger.warning(
-            "Model Optimizer: no block list on diffusion_model (tried %s); compiling the whole model.",
+            "Optimized Sorry: no block list on diffusion_model (tried %s); compiling the whole model.",
             ", ".join(BLOCK_ATTR_CANDIDATES),
         )
         keys = ["diffusion_model"]
@@ -127,7 +127,7 @@ def _moss_clone_for_compile(model):
         return model.clone(disable_dynamic=True)
     except TypeError:
         logger.warning(
-            "Model Optimizer: this ComfyUI build can't disable dynamic VRAM loading via "
+            "Optimized Sorry: this ComfyUI build can't disable dynamic VRAM loading via "
             "clone(); compile may fail under lazy weight loading."
         )
         return model.clone()
@@ -147,5 +147,5 @@ def compile_moss_layers(model):
         backend="inductor",
         dynamic=True,
     )
-    logger.info("Model Optimizer: per-block compile of diffusion_model.layers (%d blocks, dynamic)", num_layers)
+    logger.info("Optimized Sorry: per-block compile of diffusion_model.layers (%d blocks, dynamic)", num_layers)
     return m

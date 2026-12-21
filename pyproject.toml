@@ -1,6 +1,6 @@
 [project]
 name = "optimized-sorry"
-description = "Model Optimizer for Anima and MOSS-Image: per-block torch.compile, the fp32 residual stream and the RTX 50-series (sm_120) FlashAttention fp16 path in one node, as a MODEL patch or as a diffusion-model loader."
+description = "Optimized Sorry for Anima and MOSS-Image: per-block torch.compile, the fp32 residual stream and the RTX 50-series (sm_120) FlashAttention fp16 path in one node, as a MODEL patch or as a diffusion-model loader."
 version = "0.1.0"
 license = { file = "LICENSE" }
 # torch ships with any ComfyUI install; listed so a bare `pip install .` outside ComfyUI
@@ -14,5 +14,5 @@ Repository = "https://github.com/sorryhyun/optimized-sorry"
 
 [tool.comfy]
 PublisherId = "sorryhyun"
-DisplayName = "Model Optimizer"
+DisplayName = "Optimized Sorry"
 Icon = ""
