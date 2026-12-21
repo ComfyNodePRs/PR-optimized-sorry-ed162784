@@ -16,10 +16,13 @@ object patches, so they exist before a compiled block is first traced.
 ``comfy_kitchen.int8_linear`` rounds the value, scale and quotient to bf16 around its
 activation division on a bf16 input (comfy-kitchen#289). :func:`int8_kernel_fp32_` gives
 each INT8 block linear an fp32 input and rounds its output back, as anima_lora's
-``Int8TrainLinear`` does. Remove it when a kitchen release carries the fix.
+``Int8TrainLinear`` does. A kitchen that divides in fp32 (:mod:`.kitchen`, the
+comfy-kitchen fork) needs none of it: a linear that reads the fp32 stream keeps its fp32
+input and only has its output rounded back, and every other one is left alone.
 
-A copy of ComfyUI-Anima_lora-Adapter's ``stream.py`` (3.17.0) without its nodes. The wrapper
-and hook keys are the Adapter's, so a MODEL patched by both carries one stream, not two.
+A copy of ComfyUI-Anima_lora-Adapter's ``stream.py`` (3.17.0) without its nodes, and with
+that kitchen check in :func:`int8_kernel_fp32_`. The wrapper and hook keys are the
+Adapter's, so a MODEL patched by both carries one stream, not two.
 """
 
 import logging
@@ -29,6 +32,8 @@ import comfy.model_management
 import comfy.patcher_extension
 import torch
 from comfy.ldm.modules.attention import AttentionTensorContainer
+
+from .kitchen import kernel_divides_fp32
 
 logger = logging.getLogger(__name__)
 
@@ -104,11 +109,14 @@ def _add_hook(model, key, hook):
     model.add_object_patch(key, hooks)
 
 
-def int8_kernel_fp32_(model):
+def int8_kernel_fp32_(model, stream=False):
     """Patches ``model``'s INT8 block linears; returns their module paths. A linear that
-    dequantizes (no int8 compute on this device) is left as it is."""
+    dequantizes (no int8 compute on this device) is left as it is. On a kitchen that divides
+    in fp32, only the linears that read the fp32 ``stream`` get a hook, which rounds their
+    output (in their input's dtype) back to the compute dtype."""
     dit = model.get_model_object("diffusion_model")
     compute = model.model.get_dtype_inference()
+    native = None
 
     def to_fp32(_module, inputs):
         return (inputs[0].float(), *inputs[1:])
@@ -124,8 +132,13 @@ def int8_kernel_fp32_(model):
                 and not getattr(module, "_full_precision_mm", False)
             ):
                 path = f"diffusion_model.blocks.{i}.{name}"
-                _add_hook(model, f"{path}._forward_pre_hooks", to_fp32)
-                _add_hook(model, f"{path}._forward_hooks", to_compute)
+                if native is None:
+                    native = kernel_divides_fp32()
+                if not native:
+                    _add_hook(model, f"{path}._forward_pre_hooks", to_fp32)
+                    _add_hook(model, f"{path}._forward_hooks", to_compute)
+                elif stream and name in STREAM_READERS:
+                    _add_hook(model, f"{path}._forward_hooks", to_compute)
                 paths.add(path)
     return paths
 
@@ -167,7 +180,7 @@ def stream_fp32_(model, rope=True):
     def to_compute(_module, inputs):
         return (inputs[0].to(compute), *inputs[1:])
 
-    int8 = int8_kernel_fp32_(model)
+    int8 = int8_kernel_fp32_(model, stream=True)
     for i in range(len(dit.blocks)):
         for name in STREAM_READERS:
             path = f"diffusion_model.blocks.{i}.{name}"

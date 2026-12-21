@@ -28,8 +28,11 @@ only.
 
 Both apply them in one order: stream, FA2, then compile.
 
-On Anima, an INT8 file's block linears get an fp32 input to their int8 kernels
-(comfy-kitchen#289), as Anima INT8 Loader does.
+On Anima, an INT8 file's block linears get an fp32 input to their int8 kernels, as Anima INT8
+Loader does: stock comfy-kitchen rounds the activation's division to bf16 (comfy-kitchen#289).
+With the [comfy-kitchen fork](https://github.com/sorryhyun/comfy-kitchen) (`0.2.43+anima.*`),
+which divides in fp32, a probe on the first run finds the same output from a bf16 input and the
+extra fp32 copy is skipped. The console says which kitchen it found.
 
 ## Other nodes with the same settings
 
