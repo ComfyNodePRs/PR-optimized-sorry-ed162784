@@ -232,6 +232,21 @@ def fuse_int8_qkv(state):
     return state
 
 
+def cast_file_weights_(model):
+    """With dynamic VRAM on, ComfyUI's Linear and Embedding keep the file's dtype and the dynamic
+    patcher casts them to the model's as it loads. A plain patcher (compile's) casts nothing, so
+    a file in another dtype than the model's is cast here. Models that cast on every call
+    (a manual cast, a quantized file) are left alone."""
+    base = model.model
+    if model.is_dynamic() or base.manual_cast_dtype is not None or base.model_config.quant_config is not None:
+        return
+    for module in base.diffusion_model.modules():
+        for name, param in module.named_parameters(recurse=False):
+            dtype = getattr(module, f"{name}_comfy_model_dtype", None)
+            if dtype is not None and param.dtype != dtype:
+                param.data = param.data.to(dtype)
+
+
 def load_file_dit(path, options, disable_dynamic=False, prefer_fp16=False):
     """A diffusion-model file, as ``Load Diffusion Model`` after :func:`fuse_int8_qkv`. It is
     the patcher's ``cached_patcher_init``, which compile's non-dynamic clone reloads through.
@@ -244,6 +259,7 @@ def load_file_dit(path, options, disable_dynamic=False, prefer_fp16=False):
     )
     if model is None:
         raise RuntimeError(f"Optimized Sorry Loader: could not detect the model type of {path}")
+    cast_file_weights_(model)
     model.cached_patcher_init = (load_file_dit, (path, options))
     return model
 
