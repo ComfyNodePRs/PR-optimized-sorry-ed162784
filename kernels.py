@@ -21,11 +21,8 @@ logger = logging.getLogger(__name__)
 REPO = "https://github.com/sorryhyun/flash-attention-fp16"
 # The latest wheel per platform. Both need torch 2.12+ on CUDA 13 (stable ABI, any CPython >= 3.10).
 WHEELS = {
-    "linux": f"{REPO}/releases/download/261212/flash_attn-2.8.3+sm120.261212-cp310-abi3-linux_x86_64.whl",
-    "win32": (
-        f"{REPO}/releases/download/v2.8.3-sm120-hdim64-128-fp16acc-fwdpv-f16in-dq16-qkh-cu132-torch2.12plus/"
-        "flash_attn-2.8.3+sm120.hdim64128.fp16acc.fwdpv.f16in.dq16.qkh.cu132.torch2.12plus-cp310-abi3-win_amd64.whl"
-    ),
+    "linux": f"{REPO}/releases/download/261222/flash_attn-2.8.3+sm120.261222-cp310-abi3-linux_x86_64.whl",
+    "win32": f"{REPO}/releases/download/261222/flash_attn-2.8.3+sm120.261222-cp310-abi3-win_amd64.whl",
 }
 
 

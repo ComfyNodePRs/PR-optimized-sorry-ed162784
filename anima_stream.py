@@ -1,7 +1,7 @@
 """fp32 residual stream for Anima, as anima_lora's ``--stream fp32``
 (``library/anima/stream.py``): the stream, modulation, embedder and head run in fp32 around
-the block GEMMs, which stay in the model's own format (bf16, or INT8 / fp8 on a quantized
-file). The q / k norms and RoPE run in fp32 too: ComfyUI fuses them into one kernel that
+the block GEMMs, which stay in the model's compute format (fp16 or bf16, or INT8 / fp8 on a
+quantized file). The q / k norms and RoPE run in fp32 too: ComfyUI fuses them into one kernel that
 follows its input's dtype, so forward hooks widen what ``q_proj`` and ``k_proj`` return, and
 an ``attn_op`` object patch rounds q and k back on entry to FA2.
 
@@ -20,8 +20,8 @@ each INT8 block linear an fp32 input and rounds its output back, as anima_lora's
 comfy-kitchen fork) needs none of it: a linear that reads the fp32 stream keeps its fp32
 input and only has its output rounded back, and every other one is left alone.
 
-A copy of ComfyUI-Anima_lora-Adapter's ``stream.py`` (3.17.0) without its nodes, and with
-that kitchen check in :func:`int8_kernel_fp32_`. The wrapper and hook keys are the
+A copy of ComfyUI-Anima_lora-Adapter's ``stream.py`` (3.17.0) without its nodes, with that
+kitchen check in :func:`int8_kernel_fp32_`, and with :func:`compute_dtype`. The wrapper and hook keys are the
 Adapter's, so a MODEL patched by both carries one stream, not two.
 """
 
@@ -56,6 +56,13 @@ QK_PROJECTIONS = (
     "cross_attn.k_proj",
 )
 STREAM_MODES = ("fp32", "bf16")
+
+
+def compute_dtype(model):
+    """The dtype ``model``'s GEMMs run in. ``get_dtype_inference`` reads the shared module, which
+    holds a ``set_model_compute_dtype`` of this patcher only while it is loaded."""
+    manual = model.get_model_object("manual_cast_dtype")
+    return model.model.get_dtype() if manual is None else manual
 
 
 def _fp32_ops(dit):
@@ -115,7 +122,7 @@ def int8_kernel_fp32_(model, stream=False):
     in fp32, only the linears that read the fp32 ``stream`` get a hook, which rounds their
     output (in their input's dtype) back to the compute dtype."""
     dit = model.get_model_object("diffusion_model")
-    compute = model.model.get_dtype_inference()
+    compute = compute_dtype(model)
     native = None
 
     def to_fp32(_module, inputs):
@@ -173,7 +180,7 @@ def stream_fp32_(model, rope=True):
     if not all(hasattr(dit, name) for name in ("blocks", "final_layer", "t_embedding_norm")):
         logger.warning("Anima fp32 stream: not an Anima DiT, leaving this model as it is.")
         return False
-    compute = model.model.get_dtype_inference()
+    compute = compute_dtype(model)
     if compute == torch.float32:
         return False
 

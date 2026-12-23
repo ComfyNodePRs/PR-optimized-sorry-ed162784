@@ -13,8 +13,21 @@ One place for the speed and precision settings of Anima and MOSS-Image in ComfyU
   (Linux x86_64 and Windows x64; torch 2.12+ on CUDA 13); nothing is installed for you.
 
 The fp32 residual stream is always on: the stream, modulation, norms, embedders and head run
-in fp32 around the block GEMMs (bf16, INT8 or fp8). A seed renders differently from a bf16
+in fp32 around the block GEMMs (fp16, bf16, INT8 or fp8). A seed renders differently from a bf16
 stream. It needs ComfyUI's own MOSS-Image model; the moss-image node's DiT keeps its own.
+
+On Anima without INT8, `optimized` attention also moves the block GEMMs and the attention's output
+from bf16 to fp16, where the wheel can write fp16 (`261222` on). They still accumulate in fp32, so
+the time stays the same and the prediction sits closer to fp32. The loader holds the weights in
+fp16, and a LoRA after it is merged into those; behind another loader the node changes only what
+the blocks compute in, and a LoRA stays rounded to that model's bf16 weights. `--bf16-unet` keeps
+bf16. ComfyUI's `--fast fp16_accumulation` makes these fp16 blocks faster and takes most of the
+precision back.
+
+Both nodes take an optional **vae** and give it back. The Qwen-Image VAE, which Anima uses, comes
+out in fp16 instead of ComfyUI's bf16, closer to an fp32 decode at the same speed; connect the
+node's VAE output to VAE Decode. Any other VAE passes through. (`--fp16-vae` at launch does this
+for every VAE.)
 
 The model is detected from its DiT. Any other DiT with a block list gets the per-block compile
 only.
@@ -23,8 +36,8 @@ only.
 
 | Node | In | Out | Use |
 |---|---|---|---|
-| Load Diffusion Model (Optimized Sorry) | a file in `models/diffusion_models/` (its weights load in the dtype the file holds: bf16, fp8 or INT8) | MODEL | in place of Load Diffusion Model |
-| Optimized Sorry | MODEL | MODEL | after any loader and the LoRA / adapter nodes, before the sampler |
+| Load Diffusion Model (Optimized Sorry) | a file in `models/diffusion_models/` (its weights load in the dtype the file holds: fp16, bf16, fp8 or INT8; an unquantized Anima in fp16, above) | MODEL, VAE | in place of Load Diffusion Model |
+| Optimized Sorry | MODEL, optional VAE | MODEL, VAE | after any loader and the LoRA / adapter nodes, before the sampler |
 
 Both apply them in one order: stream, FA2, then compile.
 
@@ -44,7 +57,8 @@ passes the rest to the one before it; a second compile replaces the first.
 
 ## Sources
 
-`anima_stream.py` and `anima_fa2.py` are copies of ComfyUI-Anima_lora-Adapter 3.17.0;
+`anima_stream.py` and `anima_fa2.py` are copies of ComfyUI-Anima_lora-Adapter 3.17.0, with the
+fp16 compute dtype added here;
 `moss_stream.py` and `moss_fa2.py` of ComfyUI-MOSS-Toolkit 0.17.1; `block_compile.py` takes
 the Anima path from ComfyUI-Anima-BlockCompile 0.1.0 and the MOSS path from
 ComfyUI-Spectrum-KSampler 2.15.0.

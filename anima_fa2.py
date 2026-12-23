@@ -21,7 +21,10 @@ The patch is an ``optimized_attention_override`` in the MODEL's transformer opti
 works whatever attention ComfyUI was launched with; calls it does not take go to the override
 it found or to that attention.
 
-A copy of ComfyUI-Anima_lora-Adapter's ``fa2.py`` (3.18.1).
+O is written in fp16 (``out_dtype``, wheel 261222 on) for a model that computes in fp16; an older
+wheel writes bf16, which is cast.
+
+A copy of ComfyUI-Anima_lora-Adapter's ``fa2.py`` (3.18.1), with that ``out_dtype``.
 """
 
 import inspect
@@ -29,6 +32,7 @@ import logging
 import os
 
 import comfy.patcher_extension
+import torch
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +40,8 @@ try:
     from flash_attn import flash_attn_f16in_func, flash_attn_f16in_takes
 except ImportError:
     flash_attn_f16in_func = flash_attn_f16in_takes = None
+
+OUT_DTYPE = flash_attn_f16in_func is not None and "out_dtype" in inspect.signature(flash_attn_f16in_func).parameters
 
 OVERRIDE_KEY = "optimized_attention_override"
 # Self-attention blocks that keep QKᵀ on fp32 accumulation, by DiT depth (anima_lora's
@@ -127,6 +133,8 @@ def fa2_fp16_(model):
                 extra = {}
                 if s_acc >= 0:
                     extra["s_acc"] = s_acc if q.shape[1] == k.shape[1] else 1
+                if OUT_DTYPE and args[2].dtype == torch.float16:
+                    extra["out_dtype"] = torch.float16
                 out = flash_attn_f16in_func(q, k, v, softmax_scale=kwargs.get("scale"), **extra)
                 return out.flatten(2).to(args[2].dtype)
         if previous is not None:

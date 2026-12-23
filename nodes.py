@@ -6,6 +6,15 @@ The model is told by its DiT: ``blocks`` / ``final_layer`` / ``t_embedding_norm`
 per-block compile only. Anima and MOSS-Image always get the fp32 stream; a model already
 in fp32 has nothing to widen and is left as it is.
 
+An unquantized Anima computes its block GEMMs in fp16 instead of bf16 when its attention is the
+FlashAttention build with an fp16 output (``anima_fa2.OUT_DTYPE``), as anima_lora does: the
+GEMMs accumulate in fp32 either way, so the time is level and the error is about a third. The
+loader holds the weights in fp16, so a LoRA node after it rounds to fp16 too; the patch node can
+only change the compute dtype, and what ComfyUI merges into bf16 weights stays rounded to bf16.
+
+A VAE connected to either node comes back in fp16 where ComfyUI would run it in bf16, if it is
+the Qwen-Image VAE Anima uses (:func:`vae_fp16`).
+
 The patches go on in one order: stream, then FA2 (both are wrappers, object patches and
 transformer options, which ``clone`` copies), then compile, whose non-dynamic clone keeps
 them. The stream keys are the Adapter's and the Toolkit's, so on a MODEL that already went
@@ -17,10 +26,13 @@ from __future__ import annotations
 
 import logging
 
+import comfy.model_detection
+import comfy.model_management
 import comfy.sd
 import comfy.utils
 import folder_paths
 import torch
+from comfy.ldm.wan.vae import WanVAE
 
 from . import anima_fa2, anima_stream, moss_fa2, moss_stream
 from .kernels import fa2_loaded
@@ -41,6 +53,60 @@ def model_kind(dit):
     return None
 
 
+def _takes_fp16(attention):
+    return attention == "optimized" and anima_fa2.OUT_DTYPE
+
+
+def file_takes_fp16(state):
+    """Whether a state dict is an unquantized Anima that ComfyUI would load in bf16 of its own
+    choice, not by a launch flag (``--bf16-unet``)."""
+    prefix = comfy.model_detection.unet_prefix_from_state_dict(state)
+    if f"{prefix}llm_adapter.blocks.0.cross_attn.q_proj.weight" not in state:
+        prefix = ""
+        if "llm_adapter.blocks.0.cross_attn.q_proj.weight" not in state:
+            return False
+    weights = comfy.utils.weight_dtype(state, prefix)
+    return (
+        weights in (torch.bfloat16, torch.float32)
+        and not any(k.endswith(".comfy_quant") for k in state)
+        and not comfy.model_management.args.bf16_unet
+        and comfy.model_management.unet_dtype(
+            supported_dtypes=[torch.bfloat16, torch.float16, torch.float32], weight_dtype=weights
+        )
+        == torch.bfloat16
+    )
+
+
+def compute_fp16_(model):
+    """Sets fp16 as the compute dtype of an unquantized bf16 Anima patcher. Returns whether it did."""
+    if (
+        model.model.get_dtype() != torch.bfloat16
+        or anima_stream.compute_dtype(model) != torch.bfloat16
+        or model.model.model_config.quant_config is not None
+        or comfy.model_management.args.bf16_unet
+    ):
+        return False
+    model.set_model_compute_dtype(torch.float16)
+    if model.patches:
+        logger.info(
+            "Optimized Sorry: this Anima holds bf16 weights, so its LoRA is rounded to bf16. "
+            "Load Diffusion Model (Optimized Sorry) before the LoRA nodes keeps it in fp16."
+        )
+    return True
+
+
+def vae_fp16(vae):
+    """``vae`` in fp16, sharing nothing with the one given, if it is the Qwen-Image VAE (Wan 2.1's
+    class) in ComfyUI's default bf16; else ``vae`` as it is, ``--bf16-vae`` included. Its
+    activations peak near 23, and the decode takes the same time."""
+    if vae is None or not isinstance(vae.first_stage_model, WanVAE):
+        return vae
+    if vae.vae_dtype != torch.bfloat16 or comfy.model_management.args.bf16_vae:
+        return vae
+    logger.info("Optimized Sorry: the VAE runs in fp16.")
+    return comfy.sd.VAE(sd=vae.get_sd(), device=vae.device, dtype=torch.float16)
+
+
 def optimize(model, compile=True, attention="optimized"):
     """A clone of ``model`` with the fp32 stream and the chosen patches; ``model`` itself is
     not changed."""
@@ -52,6 +118,8 @@ def optimize(model, compile=True, attention="optimized"):
 
     if kind == "anima":
         m = model.clone()
+        if _takes_fp16(attention):
+            compute_fp16_(m)
         # The stream gives the INT8 kernels their fp32 input; a model already in fp32 has no
         # stream to widen and gets that alone.
         stream = anima_stream.stream_fp32_(m)
@@ -59,6 +127,12 @@ def optimize(model, compile=True, attention="optimized"):
             anima_stream.int8_kernel_fp32_(m)
         if attention == "optimized":
             fa2 = anima_fa2.fa2_fp16_(m)
+        logger.info("Optimized Sorry: Anima computes in %s.", anima_stream.compute_dtype(m))
+        if torch.backends.cuda.matmul.allow_fp16_accumulation and anima_stream.compute_dtype(m) == torch.float16:
+            logger.info(
+                "Optimized Sorry: --fast fp16_accumulation is on; the fp16 blocks run faster and "
+                "lose most of their precision gain over bf16."
+            )
         if compile:
             m = compile_blocks(m)
     elif kind == "moss":
@@ -113,24 +187,35 @@ def _options(compile_default=True):
     }
 
 
+# On both nodes, after the required inputs, so saved workflows keep their widgets.
+_VAE_INPUT = {
+    "vae": ("VAE", {
+        "tooltip": "Optional. The Qwen-Image VAE (Anima's) comes out in fp16 instead of ComfyUI's "
+        "bf16: closer to an fp32 decode at the same speed. Use the VAE output for VAE Decode. "
+        "Another VAE passes through unchanged.",
+    }),
+}
+
+
 class DiTModelSorry:
     """The patches on a MODEL from any loader (LoRA and adapter loaders before it)."""
 
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required": {"model": ("MODEL",), **_options()}}
+        return {"required": {"model": ("MODEL",), **_options()}, "optional": _VAE_INPUT}
 
-    RETURN_TYPES = ("MODEL",)
+    RETURN_TYPES = ("MODEL", "VAE")
     FUNCTION = "patch"
     CATEGORY = "advanced/model"
     DESCRIPTION = (
         "Per-block torch.compile, the fp32 residual stream and the sm_120 FlashAttention "
         "fp16 path for Anima and MOSS-Image, applied in the right order. Place it after the "
-        "loader and LoRA nodes, before the sampler. No weight is reloaded."
+        "loader and LoRA nodes, before the sampler. With a LoRA on Anima, load the file with "
+        "Load Diffusion Model (Optimized Sorry): its weights are fp16 and round the LoRA less."
     )
 
-    def patch(self, model, compile=True, attention="optimized"):
-        return (optimize(model, compile, attention),)
+    def patch(self, model, compile=True, attention="optimized", vae=None):
+        return (optimize(model, compile, attention), vae_fp16(vae))
 
 
 def fuse_int8_qkv(state):
@@ -147,10 +232,13 @@ def fuse_int8_qkv(state):
     return state
 
 
-def load_file_dit(path, options, disable_dynamic=False):
+def load_file_dit(path, options, disable_dynamic=False, prefer_fp16=False):
     """A diffusion-model file, as ``Load Diffusion Model`` after :func:`fuse_int8_qkv`. It is
-    the patcher's ``cached_patcher_init``, which compile's non-dynamic clone reloads through."""
+    the patcher's ``cached_patcher_init``, which compile's non-dynamic clone reloads through.
+    ``prefer_fp16`` holds an unquantized Anima in fp16 (:func:`file_takes_fp16`)."""
     state, metadata = comfy.utils.load_torch_file(path, return_metadata=True)
+    if prefer_fp16 and "dtype" not in options and file_takes_fp16(state):
+        options = {**options, "dtype": torch.float16}
     model = comfy.sd.load_diffusion_model_state_dict(
         fuse_int8_qkv(state), model_options=options, metadata=metadata, disable_dynamic=disable_dynamic
     )
@@ -169,23 +257,24 @@ class DiTModelSorryLoader:
             "required": {
                 "unet_name": (folder_paths.get_filename_list("diffusion_models"),),
                 **_options(),
-            }
+            },
+            "optional": _VAE_INPUT,
         }
 
-    RETURN_TYPES = ("MODEL",)
+    RETURN_TYPES = ("MODEL", "VAE")
     FUNCTION = "load"
     CATEGORY = "loaders"
     DESCRIPTION = (
-        "Loads a DiT from models/diffusion_models/ (Anima or MOSS-Image: bf16, fp8 or INT8) "
+        "Loads a DiT from models/diffusion_models/ (Anima or MOSS-Image: fp16, bf16, fp8 or INT8) "
         "with per-block torch.compile, the fp32 residual stream and the sm_120 "
         "FlashAttention fp16 path. A merged CJK checkpoint goes through Anima Merged Loader "
         "and the Optimized Sorry node instead."
     )
 
-    def load(self, unet_name, compile=True, attention="optimized"):
+    def load(self, unet_name, compile=True, attention="optimized", vae=None):
         path = folder_paths.get_full_path_or_raise("diffusion_models", unet_name)
-        model = load_file_dit(path, {})
-        return (optimize(model, compile, attention),)
+        model = load_file_dit(path, {}, prefer_fp16=_takes_fp16(attention))
+        return (optimize(model, compile, attention), vae_fp16(vae))
 
 
 NODE_CLASS_MAPPINGS = {
